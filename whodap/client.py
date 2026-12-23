@@ -228,6 +228,10 @@ class RDAPClient:
         x = await self.httpx_client.get(uri)  # type: ignore[misc]
         return cast(httpx2.Response, x)
 
+    @staticmethod
+    def _is_usable_referral(data: Any) -> bool:
+        return isinstance(data, dict)
+
     def _get_authoritative_response(
         self, href: str, seen: list[str], depth: int = 0
     ) -> httpx2.Response | None:
@@ -239,17 +243,13 @@ class RDAPClient:
         :param depth: recursion counter
         :return: `httpx2` response object
         """
-        resp = self._get_request(href)
         try:
+            resp = self._get_request(href)
             self._check_status_code(resp.status_code)
-        except NotFoundError:
-            # Occasionally, gTLD RDAP servers are wrong or not fully implemented.
-            # If we've succeeded previously, but now the href returns a 404,
-            # return None, so the last OK response is returned.
+        except (WhodapError, httpx2.RequestError, httpx2.InvalidURL):
             if depth != 0:
                 return None
-            else:
-                raise
+            raise
         # check for more authoritative source
         try:
             # If for some reason the response is invalid json, then just return None.
@@ -257,6 +257,8 @@ class RDAPClient:
             # rdap+json, but instead a webpage/html.
             rdap_json = resp.json()
         except JSONDecodeError:
+            return None
+        if depth != 0 and not self._is_usable_referral(rdap_json):
             return None
         links = rdap_json.get("links")
         if links:
@@ -280,23 +282,21 @@ class RDAPClient:
         :param depth: recursion counter
         :return: `httpx2` response object
         """
-        resp = await self._aio_get_request(href)
         try:
+            resp = await self._aio_get_request(href)
             self._check_status_code(resp.status_code)
-        except NotFoundError:
-            # Occasionally, gTLD RDAP servers are wrong or not implemented.
-            # If we've succeeded previously, but now the href returns a 404,
-            # return None, so the last OK response is returned.
+        except (WhodapError, httpx2.RequestError, httpx2.InvalidURL):
             if depth != 0:
                 return None
-            else:
-                raise
+            raise
         try:
             # If for some reason the response is invalid json, then just return None.
             # This may happen if we request an authoritative href that is not actually
             # rdap+json, but instead a webpage/html.
             rdap_json = resp.json()
         except JSONDecodeError:
+            return None
+        if depth != 0 and not self._is_usable_referral(rdap_json):
             return None
         links = rdap_json.get("links")
         if links:
@@ -383,6 +383,14 @@ class RDAPClient:
 class DNSClient(RDAPClient):
     # IANA DNS
     _iana_uri: str = "https://data.iana.org/rdap/dns.json"
+
+    @staticmethod
+    def _is_usable_referral(data: Any) -> bool:
+        return (
+            isinstance(data, dict)
+            and isinstance(data.get("ldhName"), str)
+            and bool(data["ldhName"])
+        )
 
     def __init__(self, httpx_client: Union[httpx2.Client, httpx2.AsyncClient]):
         super(DNSClient, self).__init__(httpx_client)

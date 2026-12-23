@@ -109,6 +109,11 @@ pprint(response.to_whois_dict())
 
 #### Common Usage Patterns
 
+Domain lookups follow RDAP referrals when available. If a referral fails or does
+not return a domain name, the last usable response is returned instead; errors
+from the initial registry request are still raised. A fallback response may
+contain less information than the registrar's response.
+
 - Using the DNSClient:
 ```python
 import whodap
